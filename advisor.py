@@ -8,9 +8,11 @@ import threading
 
 # ================== CONFIG ==================
 TELEGRAM_BOT_TOKEN = "9138409587:AAG8uQBV2ffQI4ocaHcheQOEpaaOTxJQ9-c"
+MY_CHAT_ID = 6451521197
 
 # ================== DATA FUNCTIONS ==================
 def get_yahoo_candles(symbol, interval="1m", days=2):
+    """Get candles from Yahoo Finance (free, no API key)"""
     url = "https://query1.finance.yahoo.com/v8/finance/chart"
     start = datetime.now() - __import__('datetime').timedelta(days=days)
     end = datetime.now()
@@ -43,7 +45,9 @@ def get_yahoo_candles(symbol, interval="1m", days=2):
         print(f"Error fetching {symbol}: {e}")
         return []
 
+# ================== SIGNAL ENGINE ==================
 def detect_fvg(candles):
+    """Detect Fair Value Gaps"""
     df = pd.DataFrame(candles)
     if len(df) < 3:
         return []
@@ -56,6 +60,7 @@ def detect_fvg(candles):
     return fvg_list
 
 def detect_liquidity_sweep(candles, window=10):
+    """Detect liquidity sweeps"""
     df = pd.DataFrame(candles)
     if len(df) < window:
         return False, False, (0, 0)
@@ -68,6 +73,7 @@ def detect_liquidity_sweep(candles, window=10):
     return bullish_sweep, bearish_sweep, (recent_low, recent_high)
 
 def detect_asia_session(candles):
+    """Identify Asia session high/low"""
     df = pd.DataFrame(candles)
     df['hour'] = df['time'].dt.hour
     asia_df = df[(df['hour'] >= 0) & (df['hour'] < 8)]
@@ -76,6 +82,7 @@ def detect_asia_session(candles):
     return asia_df['high'].max(), asia_df['low'].min()
 
 def detect_london_sweep(candles, asia_high, asia_low):
+    """Detect London session sweep"""
     df = pd.DataFrame(candles)
     df['hour'] = df['time'].dt.hour
     london_df = df[(df['hour'] >= 8) & (df['hour'] < 16)]
@@ -84,6 +91,7 @@ def detect_london_sweep(candles, asia_high, asia_low):
     return london_df['high'].max() >= asia_high, london_df['low'].min() <= asia_low
 
 def calculate_v_recovery(candles):
+    """Detect V-shaped recovery"""
     df = pd.DataFrame(candles)
     if len(df) < 5:
         return False
@@ -94,73 +102,95 @@ def calculate_v_recovery(candles):
             return True
     return False
 
-def check_nq_es_signals():
+# ================== SIGNAL FUNCTIONS ==================
+def get_all_signals():
+    """Get signals for Gold, NQ, and ES"""
     signals = []
-    for symbol in ["NQ=F", "ES=F"]:
-        try:
-            candles = get_yahoo_candles(symbol, "1m", days=2)
-            if len(candles) < 50:
-                continue
-            name = symbol.replace("=F", "")
-            asia_high, asia_low = detect_asia_session(candles)
-            if not asia_high or not asia_low:
-                continue
-            swept_high, swept_low = detect_london_sweep(candles, asia_high, asia_low)
-            fvg_list = detect_fvg(candles)
-            if not fvg_list:
-                continue
-            v_recovery = calculate_v_recovery(candles)
-            if not (swept_high or swept_low) or not v_recovery:
-                continue
-            for fvg in fvg_list:
-                df = pd.DataFrame(candles)
-                last = df.iloc[-1]
-                entry = last['close']
-                if fvg['type'] == 'bullish':
-                    sl = asia_low
-                    tp1 = entry + 3 * (entry - sl)
-                    tp2 = entry + 4 * (entry - sl)
-                    sig = f"📈 **{name} Long**\nEntry: ${entry:.2f}\nSL: ${sl:.2f}\nTP1: ${tp1:.2f} (3:1)\nTP2: ${tp2:.2f} (4:1)"
-                    signals.append(sig)
-                    break
-                else:
-                    sl = asia_high
-                    tp1 = entry - 3 * (sl - entry)
-                    tp2 = entry - 4 * (sl - entry)
-                    sig = f"📉 **{name} Short**\nEntry: ${entry:.2f}\nSL: ${sl:.2f}\nTP1: ${tp1:.2f} (3:1)\nTP2: ${tp2:.2f} (4:1)"
-                    signals.append(sig)
-                    break
-        except Exception as e:
-            print(f"Error {symbol}: {e}")
-    return "\n\n".join(signals) if signals else "📊 **NQ/ES:** No clear signals."
-
-def check_gold_signals():
+    
+    # Gold (GC=F)
     try:
         candles = get_yahoo_candles("GC=F", "1m", days=2)
-        if len(candles) < 50:
-            return "📊 **Gold:** Not enough data."
-        fvg_list = detect_fvg(candles)
-        if not fvg_list:
-            return "📊 **Gold:** No FVG detected."
-        bullish_sweep, bearish_sweep, sweep_levels = detect_liquidity_sweep(candles)
-        for fvg in fvg_list[-3:]:
-            df = pd.DataFrame(candles)
-            entry = df.iloc[-1]['close']
-            if fvg['type'] == 'bullish':
-                sl = sweep_levels[0] if bullish_sweep else df.iloc[-1]['low'] - 5
-                tp1 = entry + 3 * (entry - sl)
-                tp2 = entry + 4 * (entry - sl)
-                if bullish_sweep:
-                    return f"📈 **Gold Long**\nEntry: ${entry:.2f}\nSL: ${sl:.2f}\nTP1: ${tp1:.2f} (3:1)\nTP2: ${tp2:.2f} (4:1)"
-            elif fvg['type'] == 'bearish':
-                sl = sweep_levels[1] if bearish_sweep else df.iloc[-1]['high'] + 5
-                tp1 = entry - 3 * (sl - entry)
-                tp2 = entry - 4 * (sl - entry)
-                if bearish_sweep:
-                    return f"📉 **Gold Short**\nEntry: ${entry:.2f}\nSL: ${sl:.2f}\nTP1: ${tp1:.2f} (3:1)\nTP2: ${tp2:.2f} (4:1)"
-        return "📊 **Gold:** No clear signals."
+        if len(candles) >= 50:
+            fvg_list = detect_fvg(candles)
+            if fvg_list:
+                bullish_sweep, bearish_sweep, sweep_levels = detect_liquidity_sweep(candles)
+                for fvg in fvg_list[-3:]:
+                    df = pd.DataFrame(candles)
+                    entry = df.iloc[-1]['close']
+                    if fvg['type'] == 'bullish':
+                        sl = sweep_levels[0] if bullish_sweep else df.iloc[-1]['low'] - 5
+                        tp1 = entry + 3 * (entry - sl)
+                        tp2 = entry + 4 * (entry - sl)
+                        if bullish_sweep:
+                            signals.append(f"📈 **GOLD (XAUUSD) Long**\nEntry: ${entry:.2f}\nSL: ${sl:.2f}\nTP1: ${tp1:.2f} (3:1)\nTP2: ${tp2:.2f} (4:1)\nSetup: FVG + Sweep")
+                            break
+                    elif fvg['type'] == 'bearish':
+                        sl = sweep_levels[1] if bearish_sweep else df.iloc[-1]['high'] + 5
+                        tp1 = entry - 3 * (sl - entry)
+                        tp2 = entry - 4 * (sl - entry)
+                        if bearish_sweep:
+                            signals.append(f"📉 **GOLD (XAUUSD) Short**\nEntry: ${entry:.2f}\nSL: ${sl:.2f}\nTP1: ${tp1:.2f} (3:1)\nTP2: ${tp2:.2f} (4:1)\nSetup: FVG + Sweep")
+                            break
     except Exception as e:
-        return f"📊 **Gold:** {str(e)[:60]}"
+        print(f"Gold error: {e}")
+    
+    # NQ (Nasdaq)
+    try:
+        candles = get_yahoo_candles("NQ=F", "1m", days=2)
+        if len(candles) >= 50:
+            asia_high, asia_low = detect_asia_session(candles)
+            if asia_high and asia_low:
+                swept_high, swept_low = detect_london_sweep(candles, asia_high, asia_low)
+                fvg_list = detect_fvg(candles)
+                if fvg_list and (swept_high or swept_low):
+                    for fvg in fvg_list:
+                        df = pd.DataFrame(candles)
+                        last = df.iloc[-1]
+                        entry = last['close']
+                        if fvg['type'] == 'bullish':
+                            sl = asia_low
+                            tp1 = entry + 3 * (entry - sl)
+                            tp2 = entry + 4 * (entry - sl)
+                            signals.append(f"📈 **Nasdaq (NQ) Long**\nEntry: ${entry:.2f}\nSL: ${sl:.2f}\nTP1: ${tp1:.2f} (3:1)\nTP2: ${tp2:.2f} (4:1)\nSetup: London sweep + FVG")
+                            break
+                        else:
+                            sl = asia_high
+                            tp1 = entry - 3 * (sl - entry)
+                            tp2 = entry - 4 * (sl - entry)
+                            signals.append(f"📉 **Nasdaq (NQ) Short**\nEntry: ${entry:.2f}\nSL: ${sl:.2f}\nTP1: ${tp1:.2f} (3:1)\nTP2: ${tp2:.2f} (4:1)\nSetup: London sweep + FVG")
+                            break
+    except Exception as e:
+        print(f"NQ error: {e}")
+    
+    # ES (S&P 500)
+    try:
+        candles = get_yahoo_candles("ES=F", "1m", days=2)
+        if len(candles) >= 50:
+            asia_high, asia_low = detect_asia_session(candles)
+            if asia_high and asia_low:
+                swept_high, swept_low = detect_london_sweep(candles, asia_high, asia_low)
+                fvg_list = detect_fvg(candles)
+                if fvg_list and (swept_high or swept_low):
+                    for fvg in fvg_list:
+                        df = pd.DataFrame(candles)
+                        last = df.iloc[-1]
+                        entry = last['close']
+                        if fvg['type'] == 'bullish':
+                            sl = asia_low
+                            tp1 = entry + 3 * (entry - sl)
+                            tp2 = entry + 4 * (entry - sl)
+                            signals.append(f"📈 **S&P500 (ES) Long**\nEntry: ${entry:.2f}\nSL: ${sl:.2f}\nTP1: ${tp1:.2f} (3:1)\nTP2: ${tp2:.2f} (4:1)\nSetup: London sweep + FVG")
+                            break
+                        else:
+                            sl = asia_high
+                            tp1 = entry - 3 * (sl - entry)
+                            tp2 = entry - 4 * (sl - entry)
+                            signals.append(f"📉 **S&P500 (ES) Short**\nEntry: ${entry:.2f}\nSL: ${sl:.2f}\nTP1: ${tp1:.2f} (3:1)\nTP2: ${tp2:.2f} (4:1)\nSetup: London sweep + FVG")
+                            break
+    except Exception as e:
+        print(f"ES error: {e}")
+    
+    return signals if signals else "📊 **No clear signals right now.**"
 
 # ================== PORT BINDER (FOR RENDER) ==================
 class MyHandler(BaseHTTPRequestHandler):
@@ -181,27 +211,148 @@ bot = telebot.TeleBot(TELEGRAM_BOT_TOKEN)
 
 @bot.message_handler(commands=["start"])
 def start(message):
-    bot.reply_to(message, "💹 **Trade Advisor Bot**\n\n/check - All signals\n/gold - Gold only\n/nq - NQ/ES only", parse_mode="Markdown")
+    bot.reply_to(message, """
+💹 **Trade Advisor Bot**
+
+📌 **Strategies:**
+• **Gold (XAUUSD)** — FVG + Sweep
+• **Nasdaq (NQ)** — London sweep + FVG
+• **S&P500 (ES)** — London sweep + FVG
+
+⚡️ Commands:
+/start - This menu
+/check - All signals (Gold, NQ, ES)
+/gold - Gold only
+/nq - Nasdaq only
+/es - S&P500 only
+
+💰 Cost: $0 | 🚀 Data: Yahoo Finance
+""", parse_mode="Markdown")
 
 @bot.message_handler(commands=["check"])
 def check_signals(message):
-    bot.reply_to(message, "⏳ Fetching signals...")
-    time.sleep(1)
-    nq = check_nq_es_signals()
-    gold = check_gold_signals()
-    bot.reply_to(message, nq + "\n\n" + gold)
+    bot.reply_to(message, "⏳ Fetching all signals...")
+    time.sleep(2)
+    all_signals = get_all_signals()
+    bot.reply_to(message, all_signals)
 
 @bot.message_handler(commands=["gold"])
 def check_gold(message):
     bot.reply_to(message, "⏳ Checking Gold...")
-    time.sleep(1)
-    bot.reply_to(message, check_gold_signals())
+    time.sleep(2)
+    try:
+        candles = get_yahoo_candles("GC=F", "1m", days=2)
+        if len(candles) < 50:
+            bot.reply_to(message, "📊 **Gold:** Not enough data.")
+        else:
+            fvg_list = detect_fvg(candles)
+            if not fvg_list:
+                bot.reply_to(message, "📊 **Gold:** No FVG detected.")
+            else:
+                bullish_sweep, bearish_sweep, sweep_levels = detect_liquidity_sweep(candles)
+                for fvg in fvg_list[-3:]:
+                    df = pd.DataFrame(candles)
+                    entry = df.iloc[-1]['close']
+                    if fvg['type'] == 'bullish':
+                        sl = sweep_levels[0] if bullish_sweep else df.iloc[-1]['low'] - 5
+                        tp1 = entry + 3 * (entry - sl)
+                        tp2 = entry + 4 * (entry - sl)
+                        if bullish_sweep:
+                            bot.reply_to(message, f"📈 **Gold Long**\nEntry: ${entry:.2f}\nSL: ${sl:.2f}\nTP1: ${tp1:.2f} (3:1)\nTP2: ${tp2:.2f} (4:1)")
+                            return
+                        bot.reply_to(message, "📊 **Gold:** FVG detected, no sweep.")
+                        return
+                    elif fvg['type'] == 'bearish':
+                        sl = sweep_levels[1] if bearish_sweep else df.iloc[-1]['high'] + 5
+                        tp1 = entry - 3 * (sl - entry)
+                        tp2 = entry - 4 * (sl - entry)
+                        if bearish_sweep:
+                            bot.reply_to(message, f"📉 **Gold Short**\nEntry: ${entry:.2f}\nSL: ${sl:.2f}\nTP1: ${tp1:.2f} (3:1)\nTP2: ${tp2:.2f} (4:1)")
+                            return
+                        bot.reply_to(message, "📊 **Gold:** FVG detected, no sweep.")
+                        return
+    except Exception as e:
+        bot.reply_to(message, f"📊 **Gold:** {str(e)[:60]}")
 
 @bot.message_handler(commands=["nq"])
 def check_nq(message):
-    bot.reply_to(message, "⏳ Checking NQ/ES...")
-    time.sleep(1)
-    bot.reply_to(message, check_nq_es_signals())
+    bot.reply_to(message, "⏳ Checking NQ...")
+    time.sleep(2)
+    try:
+        candles = get_yahoo_candles("NQ=F", "1m", days=2)
+        if len(candles) < 50:
+            bot.reply_to(message, "📊 **NQ:** Not enough data.")
+            return
+        asia_high, asia_low = detect_asia_session(candles)
+        if not asia_high or not asia_low:
+            bot.reply_to(message, "📊 **NQ:** Asia session data unavailable.")
+            return
+        swept_high, swept_low = detect_london_sweep(candles, asia_high, asia_low)
+        fvg_list = detect_fvg(candles)
+        if not fvg_list:
+            bot.reply_to(message, "📊 **NQ:** No FVG detected.")
+            return
+        if not (swept_high or swept_low):
+            bot.reply_to(message, "📊 **NQ:** FVG detected, no London sweep.")
+            return
+        for fvg in fvg_list:
+            df = pd.DataFrame(candles)
+            last = df.iloc[-1]
+            entry = last['close']
+            if fvg['type'] == 'bullish':
+                sl = asia_low
+                tp1 = entry + 3 * (entry - sl)
+                tp2 = entry + 4 * (entry - sl)
+                bot.reply_to(message, f"📈 **Nasdaq Long**\nEntry: ${entry:.2f}\nSL: ${sl:.2f}\nTP1: ${tp1:.2f} (3:1)\nTP2: ${tp2:.2f} (4:1)")
+                return
+            else:
+                sl = asia_high
+                tp1 = entry - 3 * (sl - entry)
+                tp2 = entry - 4 * (sl - entry)
+                bot.reply_to(message, f"📉 **Nasdaq Short**\nEntry: ${entry:.2f}\nSL: ${sl:.2f}\nTP1: ${tp1:.2f} (3:1)\nTP2: ${tp2:.2f} (4:1)")
+                return
+    except Exception as e:
+        bot.reply_to(message, f"📊 **NQ:** {str(e)[:60]}")
+
+@bot.message_handler(commands=["es"])
+def check_es(message):
+    bot.reply_to(message, "⏳ Checking ES...")
+    time.sleep(2)
+    try:
+        candles = get_yahoo_candles("ES=F", "1m", days=2)
+        if len(candles) < 50:
+            bot.reply_to(message, "📊 **ES:** Not enough data.")
+            return
+        asia_high, asia_low = detect_asia_session(candles)
+        if not asia_high or not asia_low:
+            bot.reply_to(message, "📊 **ES:** Asia session data unavailable.")
+            return
+        swept_high, swept_low = detect_london_sweep(candles, asia_high, asia_low)
+        fvg_list = detect_fvg(candles)
+        if not fvg_list:
+            bot.reply_to(message, "📊 **ES:** No FVG detected.")
+            return
+        if not (swept_high or swept_low):
+            bot.reply_to(message, "📊 **ES:** FVG detected, no London sweep.")
+            return
+        for fvg in fvg_list:
+            df = pd.DataFrame(candles)
+            last = df.iloc[-1]
+            entry = last['close']
+            if fvg['type'] == 'bullish':
+                sl = asia_low
+                tp1 = entry + 3 * (entry - sl)
+                tp2 = entry + 4 * (entry - sl)
+                bot.reply_to(message, f"📈 **S&P500 Long**\nEntry: ${entry:.2f}\nSL: ${sl:.2f}\nTP1: ${tp1:.2f} (3:1)\nTP2: ${tp2:.2f} (4:1)")
+                return
+            else:
+                sl = asia_high
+                tp1 = entry - 3 * (sl - entry)
+                tp2 = entry - 4 * (sl - entry)
+                bot.reply_to(message, f"📉 **S&P500 Short**\nEntry: ${entry:.2f}\nSL: ${sl:.2f}\nTP1: ${tp1:.2f} (3:1)\nTP2: ${tp2:.2f} (4:1)")
+                return
+    except Exception as e:
+        bot.reply_to(message, f"📊 **ES:** {str(e)[:60]}")
 
 # ================== MAIN ==================
 if __name__ == "__main__":
