@@ -6,7 +6,7 @@ import pandas as pd
 
 # ================== CONFIG ==================
 # REPLACE THESE VALUES ON RENDER LATER
-TELEGRAM_BOT_TOKEN = "YOUR_TOKEN_HERE"
+TELEGRAM_BOT_TOKEN = "9138409587:AAG8uQBV2ffQI4ocaHcheQOEpaaOTxJQ9-c"
 MY_CHAT_ID = 6451521197
 
 # ================== DATA FUNCTIONS ==================
