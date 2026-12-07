@@ -3,11 +3,11 @@ import requests
 import time
 from datetime import datetime
 import pandas as pd
+from http.server import HTTPServer, BaseHTTPRequestHandler
+import threading
 
 # ================== CONFIG ==================
-# REPLACE THESE VALUES ON RENDER LATER
 TELEGRAM_BOT_TOKEN = "9138409587:AAG8uQBV2ffQI4ocaHcheQOEpaaOTxJQ9-c"
-MY_CHAT_ID = 6451521197
 
 # ================== DATA FUNCTIONS ==================
 def get_yahoo_candles(symbol, interval="1m", days=2):
@@ -162,6 +162,21 @@ def check_gold_signals():
     except Exception as e:
         return f"📊 **Gold:** {str(e)[:60]}"
 
+# ================== PORT BINDER (FOR RENDER) ==================
+class MyHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-type", "text/plain")
+        self.end_headers()
+        self.wfile.write(b"Bot is running...")
+
+def run_server():
+    port = int(10000)
+    server = HTTPServer(('0.0.0.0', port), MyHandler)
+    print(f"Server running on port {port}")
+    server.serve_forever()
+
+# ================== TELEGRAM BOT ==================
 bot = telebot.TeleBot(TELEGRAM_BOT_TOKEN)
 
 @bot.message_handler(commands=["start"])
@@ -188,6 +203,8 @@ def check_nq(message):
     time.sleep(1)
     bot.reply_to(message, check_nq_es_signals())
 
+# ================== MAIN ==================
 if __name__ == "__main__":
     print("🤖 Starting Trade Advisor Bot...")
+    threading.Thread(target=run_server, daemon=True).start()
     bot.infinity_polling()
