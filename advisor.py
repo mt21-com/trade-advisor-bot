@@ -1,30 +1,35 @@
 import telebot
 import requests
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 import pandas as pd
 from http.server import HTTPServer, BaseHTTPRequestHandler
 import threading
+import os
+
+# Set timezone to UTC
+os.environ['TZ'] = 'UTC'
+time.tzset()
 
 # ================== CONFIG ==================
 TELEGRAM_BOT_TOKEN = "9138409587:AAG8uQBV2ffQI4ocaHcheQOEpaaOTxJQ9-c"
-MY_CHAT_ID = 6451521197
 
 # ================== DATA FUNCTIONS ==================
 def get_yahoo_candles(symbol, interval="1m", days=2):
     """Get candles from Yahoo Finance (free, no API key)"""
     url = "https://query1.finance.yahoo.com/v8/finance/chart"
-    start = datetime.now() - __import__('datetime').timedelta(days=days)
-    end = datetime.now()
+    start = datetime.utcnow() - timedelta(days=days)
+    end = datetime.utcnow()
     params = {
         "symbol": symbol,
         "interval": interval,
         "period1": int(start.timestamp()),
         "period2": int(end.timestamp())
     }
-    resp = requests.get(url, params=params, timeout=20)
-    data = resp.json()
     try:
+        resp = requests.get(url, params=params, timeout=20)
+        data = resp.json()
+        
         quotes = data.get("chart", {}).get("result", [{}])[0].get("indicators", {}).get("quote", [{}])[0]
         candles = []
         times = quotes.get("timestamp", [])
@@ -32,9 +37,12 @@ def get_yahoo_candles(symbol, interval="1m", days=2):
         highs = quotes.get("high", [])
         lows = quotes.get("low", [])
         closes = quotes.get("close", [])
+        
         for i, ts_val in enumerate(times):
+            if i >= len(opens) or i >= len(highs) or i >= len(lows) or i >= len(closes):
+                break
             candles.append({
-                "time": datetime.fromtimestamp(ts_val),
+                "time": datetime.fromtimestamp(ts_val, tz=datetime.utcnow().astimezone().tzinfo),
                 "open": opens[i] if opens else 0,
                 "high": highs[i] if highs else 0,
                 "low": lows[i] if lows else 0,
@@ -73,7 +81,7 @@ def detect_liquidity_sweep(candles, window=10):
     return bullish_sweep, bearish_sweep, (recent_low, recent_high)
 
 def detect_asia_session(candles):
-    """Identify Asia session high/low"""
+    """Identify Asia session high/low (00:00 - 08:00 UTC)"""
     df = pd.DataFrame(candles)
     df['hour'] = df['time'].dt.hour
     asia_df = df[(df['hour'] >= 0) & (df['hour'] < 8)]
@@ -82,7 +90,7 @@ def detect_asia_session(candles):
     return asia_df['high'].max(), asia_df['low'].min()
 
 def detect_london_sweep(candles, asia_high, asia_low):
-    """Detect London session sweep"""
+    """Detect London session sweep (08:00 - 16:00 UTC)"""
     df = pd.DataFrame(candles)
     df['hour'] = df['time'].dt.hour
     london_df = df[(df['hour'] >= 8) & (df['hour'] < 16)]
@@ -192,7 +200,7 @@ def get_all_signals():
     
     return signals if signals else "📊 **No clear signals right now.**"
 
-# ================== PORT BINDER (FOR RENDER) ==================
+# ================== PORT BINDER (FOR RENDER/RAILWAY) ==================
 class MyHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200)
@@ -201,7 +209,7 @@ class MyHandler(BaseHTTPRequestHandler):
         self.wfile.write(b"Bot is running...")
 
 def run_server():
-    port = int(10000)
+    port = int(os.environ.get('PORT', 10000))
     server = HTTPServer(('0.0.0.0', port), MyHandler)
     print(f"Server running on port {port}")
     server.serve_forever()
@@ -227,6 +235,8 @@ def start(message):
 /es - S&P500 only
 
 💰 Cost: $0 | 🚀 Data: Yahoo Finance
+
+📢 **Available to everyone!**
 """, parse_mode="Markdown")
 
 @bot.message_handler(commands=["check"])
